@@ -198,14 +198,26 @@ export async function readBody(req) {
 
 /** Probe the shared store. Used by /api/health so the app can fall back to a
  *  browser-held workspace instead of silently re-seeding on every request. */
+let probeCache = { at: 0, result: null };
+
+/** Reads can succeed on a store that refuses writes, so the probe writes a
+ *  tiny marker too. Cached per instance so it costs one write per 10 minutes. */
 export async function storageStatus() {
   if (!TOKEN) return { ok: false, error: 'no_token' };
+  if (probeCache.result && Date.now() - probeCache.at < 10 * 60 * 1000) return probeCache.result;
+  let result;
   try {
     await list({ prefix: DB_PATH, limit: 1, token: TOKEN });
-    return { ok: true, error: null };
+    await put('darsaty/health-probe.json', JSON.stringify({ at: new Date().toISOString() }), {
+      access: 'public', addRandomSuffix: false, allowOverwrite: true,
+      contentType: 'application/json', cacheControlMaxAge: 0, token: TOKEN,
+    });
+    result = { ok: true, error: null };
   } catch (e) {
-    return { ok: false, error: String((e && e.message) || e).slice(0, 160) };
+    result = { ok: false, error: String((e && e.message) || e).slice(0, 160) };
   }
+  probeCache = { at: Date.now(), result };
+  return result;
 }
 
 /** Course shape for the public catalog: no answers, no bodies. */

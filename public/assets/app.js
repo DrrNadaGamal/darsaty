@@ -778,7 +778,7 @@ async function viewBank() {
       <datalist id="bank-topics">${data.stats.topics.map((tp) => `<option value="${esc(tp)}"></option>`).join('')}</datalist>
       <div class="panel">
         <div class="bank-tools">
-          <input class="search-box" id="bank-search" placeholder="${esc(tr('bank.search'))}" aria-label="${esc(tr('bank.search'))}">
+          <div class="search-box"><input id="bank-search" type="search" placeholder="${esc(tr('bank.search'))}" aria-label="${esc(tr('bank.search'))}"></div>
           <select id="bank-topic" aria-label="${esc(tr('bank.field.topic'))}"><option value="">${esc(tr('bank.allTopics'))}</option>${data.stats.topics.map((tp) => `<option value="${esc(tp)}">${esc(tp)}</option>`).join('')}</select>
           <select id="bank-diff" aria-label="${esc(tr('bank.field.difficulty'))}"><option value="">${esc(tr('bank.allLevels'))}</option>${['easy', 'medium', 'hard'].map((d) => `<option value="${d}">${esc(tr('bank.diff.' + d))}</option>`).join('')}</select>
         </div>
