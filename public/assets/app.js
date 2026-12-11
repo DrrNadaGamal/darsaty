@@ -1,12 +1,14 @@
 // Darsaty SPA: hash router, bilingual rendering, offline progress outbox.
 import { t } from './i18n.mjs';
 
-const LS = { token: 'darsaty-token', lang: 'darsaty-lang', outbox: 'darsaty-outbox' };
+const LS = { token: 'darsaty-token', lang: 'darsaty-lang', outbox: 'darsaty-outbox', doc: 'darsaty-doc' };
 const state = {
   lang: localStorage.getItem(LS.lang) || (navigator.language || '').startsWith('ar') ? (localStorage.getItem(LS.lang) || 'ar') : 'en',
   user: null,
   token: localStorage.getItem(LS.token) || null,
   categories: [],
+  docMode: false,
+  doc: null,
 };
 // fix precedence explicitly
 state.lang = localStorage.getItem(LS.lang) || (((navigator.language || '').startsWith('ar')) ? 'ar' : 'en');
@@ -32,8 +34,26 @@ function toast(msg) {
 async function api(path, { method = 'GET', body } = {}) {
   const headers = { 'Content-Type': 'application/json' };
   if (state.token) headers.Authorization = `Bearer ${state.token}`;
-  const res = await fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  // Workspace-in-browser mode (shared store unavailable): carry the document
+  // with each call, and ask for it back when this call can change it.
+  const local = state.docMode;
+  const payload = { ...(body || {}) };
+  if (local) {
+    if (state.doc) payload.doc = state.doc;
+    if (method === 'GET') payload.__read = true;
+    if (method !== 'GET' || !state.doc) payload.__wantDoc = true;
+  }
+  const res = await fetch(path, {
+    method: local ? 'POST' : method,
+    headers,
+    body: local || body ? JSON.stringify(payload) : undefined,
+  });
   const data = await res.json().catch(() => ({}));
+  if (data && data.doc) {
+    state.doc = data.doc;
+    delete data.doc;
+    try { localStorage.setItem(LS.doc, JSON.stringify(state.doc)); } catch {}
+  }
   if (!res.ok) {
     const err = new Error(data.error || 'request_failed');
     err.code = data.error || res.status;
@@ -87,7 +107,8 @@ function renderShell() {
           : `<a href="#/auth">${esc(tr('nav.login'))}</a><a class="btn primary small" href="#/auth">${esc(tr('nav.signup'))}</a>`}
         <button class="lang-switch" id="lang-btn">${esc(tr('lang.switch'))}</button>
       </nav>
-    </div>`;
+    </div>
+    ${state.docMode ? `<div class="preview-bar"><div class="wrap">${esc(tr('preview.local'))}</div></div>` : ''}`;
   $footer.innerHTML = `
     <div class="wrap footer-inner">
       <span>${esc(tr('footer.note'))}</span>
@@ -995,6 +1016,16 @@ function route() {
 window.addEventListener('hashchange', route);
 
 async function init() {
+  try {
+    const health = await fetch('/api/health').then((r) => r.json());
+    if (health && health.storageOk === false) {
+      state.docMode = true;
+      try {
+        const saved = JSON.parse(localStorage.getItem(LS.doc) || 'null');
+        if (saved && Array.isArray(saved.courses)) state.doc = saved;
+      } catch {}
+    }
+  } catch {}
   renderShell();
   if (state.token) {
     try {

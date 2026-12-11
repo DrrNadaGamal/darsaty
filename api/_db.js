@@ -176,16 +176,35 @@ export function json(res, status, body) {
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
-  res.end(JSON.stringify(body));
+  // Client-held workspace mode: the handler parks the workspace on the
+  // response, so the browser can keep its own copy. Request-scoped, never
+  // module state, so concurrent requests cannot swap documents.
+  const doc = res.__darsatyDoc;
+  const payload = doc && body && typeof body === 'object' ? { ...body, doc } : body;
+  res.end(JSON.stringify(payload));
 }
 
 export async function readBody(req) {
+  if (req.__darsatyBody) return req.__darsatyBody;
   const chunks = [];
   for await (const c of req) chunks.push(c);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    req.__darsatyBody = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
   } catch {
-    return {};
+    req.__darsatyBody = {};
+  }
+  return req.__darsatyBody;
+}
+
+/** Probe the shared store. Used by /api/health so the app can fall back to a
+ *  browser-held workspace instead of silently re-seeding on every request. */
+export async function storageStatus() {
+  if (!TOKEN) return { ok: false, error: 'no_token' };
+  try {
+    await list({ prefix: DB_PATH, limit: 1, token: TOKEN });
+    return { ok: true, error: null };
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e).slice(0, 160) };
   }
 }
 

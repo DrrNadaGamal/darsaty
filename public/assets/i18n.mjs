@@ -159,6 +159,7 @@ export const STRINGS = {
     'error.generic': 'Something went wrong. Try again.',
     'error.load': 'Could not load data. Check your connection.',
     'lang.switch': 'العربية',
+    'preview.local': 'Preview workspace: the shared store is unavailable, so your changes are saved in this browser only.',
   },
   ar: {
     'brand.tag': 'تعلّم بلا حدود',
@@ -319,6 +320,7 @@ export const STRINGS = {
     'error.generic': 'حدث خطأ ما. حاول مجددًا.',
     'error.load': 'تعذر تحميل البيانات. تحقق من اتصالك.',
     'lang.switch': 'English',
+    'preview.local': 'مساحة معاينة: مخزن البيانات المشترك غير متاح حاليًا، فتغييراتك محفوظة في هذا المتصفح فقط.',
   },
 };
 

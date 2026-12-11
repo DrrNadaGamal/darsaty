@@ -4,7 +4,7 @@
 // write-through persistence to Vercel Blob for cross-instance durability.
 import {
   getDb, saveDb, emailHash, hashPassword, verifyPassword, newToken,
-  publicUser, json, readBody, buildBankFromCourses,
+  publicUser, json, readBody, buildBankFromCourses, storageStatus,
 } from './_db.js';
 import { CATEGORIES } from './_seed.js';
 import {
@@ -31,9 +31,12 @@ async function db(force) {
   return cache;
 }
 
+let lastPersistError = null;
+
 function persist() {
   // serialize writes within this instance to avoid concurrent puts
-  writeQueue = writeQueue.then(() => saveDb(cache)).catch(() => {});
+  writeQueue = writeQueue.then(() => saveDb(cache)).then(() => { lastPersistError = null; })
+    .catch((e) => { lastPersistError = String((e && e.message) || e).slice(0, 200); });
   return writeQueue;
 }
 
@@ -473,9 +476,25 @@ export default async function handler(req, res) {
     const url = new URL(req.url, 'http://x');
     const path = url.searchParams.get('path') || url.pathname.replace(/^\/api\/?/, '');
     const route = path.replace(/\.js$/, '').replace(/\/$/, '');
-    let d = await db();
-    const authHdr = req.headers.authorization || '';
-    if (authHdr.startsWith('Bearer ') && !d.sessions?.[authHdr.slice(7)]) d = await db(true);
+    const body = await readBody(req);
+
+    // Client-held workspace mode: the browser sends its whole workspace with
+    // each call. It is used only when the shared store is unavailable (the app
+    // checks /api/health), so a preview keeps working with per-browser data
+    // instead of losing every write. `__read` turns a POST back into the GET
+    // the route expects; `__wantDoc` asks for the document back.
+    const clientDoc = body && body.doc && typeof body.doc === 'object' ? body.doc : null;
+    if (clientDoc && body.__read === true && req.method === 'POST') req.method = 'GET';
+    res.setHeader('X-Darsaty-Doc-Mode', clientDoc ? 'client' : 'server');
+
+    let d = clientDoc || await db();
+    if (!clientDoc) {
+      const authHdr = req.headers.authorization || '';
+      if (authHdr.startsWith('Bearer ') && !d.sessions?.[authHdr.slice(7)]) d = await db(true);
+    }
+    // The first call in this mode has no document yet: hand the seed back so
+    // the browser can start carrying its own workspace.
+    if (body && body.__wantDoc === true) res.__darsatyDoc = d;
     switch (route) {
       case 'auth': return await handleAuth(req, res, d);
       case 'courses': return await handleCourses(req, res, d, url);
@@ -486,6 +505,19 @@ export default async function handler(req, res) {
       case 'certificate': return await handleCertificate(req, res, d, url);
       case 'dashboard': return await handleDashboard(req, res, d);
       case 'bank': return await handleBank(req, res, d, url);
+      // Ops check: configuration booleans and the last write error, never a
+      // token or any stored data.
+      case 'health': {
+        const storage = await storageStatus();
+        return json(res, 200, {
+          env: process.env.VERCEL_ENV || 'local',
+          blobConfigured: Boolean(process.env.BLOB_READ_WRITE_TOKEN),
+          dbPath: process.env.DARSATY_DB_PATH || 'darsaty/db.json',
+          storageOk: storage.ok,
+          storageError: storage.error,
+          lastPersistError,
+        });
+      }
       case 'stats': return await handleStats(req, res, d);
       default: return json(res, 404, { error: 'not_found', route });
     }
