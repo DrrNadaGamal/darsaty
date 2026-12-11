@@ -37,6 +37,7 @@ async function api(path, { method = 'GET', body } = {}) {
   if (!res.ok) {
     const err = new Error(data.error || 'request_failed');
     err.code = data.error || res.status;
+    err.data = data;
     throw err;
   }
   return data;
@@ -80,6 +81,7 @@ function renderShell() {
         <a href="#/" data-nav="home">${esc(tr('nav.catalog'))}</a>
         ${authed ? `<a href="#/my" data-nav="my">${esc(tr('nav.myLearning'))}</a>` : ''}
         ${staff ? `<a href="#/dashboard" data-nav="dashboard">${esc(tr('nav.dashboard'))}</a>` : ''}
+        ${staff ? `<a href="#/bank" data-nav="bank">${esc(tr('nav.bank'))}</a>` : ''}
         ${authed
           ? `<button class="linklike" id="logout-btn">${esc(tr('nav.logout'))} (${esc(state.user.name.split(' ')[0])})</button>`
           : `<a href="#/auth">${esc(tr('nav.login'))}</a><a class="btn primary small" href="#/auth">${esc(tr('nav.signup'))}</a>`}
@@ -431,6 +433,7 @@ async function viewQuiz(slug) {
           <div class="quiz-card score-hero">
             <div class="big">${result.score}%</div>
             <p class="${result.passed ? 'pass' : 'fail'}">${esc(tr(result.passed ? 'quiz.passed' : 'quiz.failed', { p: course.quiz.passScore }))}</p>
+            ${result.preview ? `<p class="demo-note">${esc(tr('quiz.previewNote'))}</p>` : ''}
             <div class="learn-actions" style="justify-content:center">
               ${result.eligibility?.eligible ? `<button class="btn primary" id="cert-after">${esc(tr('learn.certificate.view'))}</button>` : ''}
               <button class="btn ghost" id="retry-btn">${esc(tr('quiz.retry'))}</button>
@@ -658,6 +661,273 @@ async function viewDashboard() {
   };
 }
 
+/* ---------------- question bank (instructor) ---------------- */
+function bankNorm(s) {
+  return String(s || '').toLowerCase()
+    .replace(/[ً-ْٰ]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .trim();
+}
+
+function bankCardHtml(q, used) {
+  const chips = [
+    `<span class="chip">${esc(q.topic)}</span>`,
+    `<span class="chip diff-${esc(q.difficulty)}">${esc(tr('bank.diff.' + q.difficulty))}</span>`,
+    used && used.length ? `<span class="chip used">${esc(tr('bank.usedIn', { n: used.length }))}</span>` : '',
+  ].filter(Boolean).join('');
+  return `
+    <article class="bank-card">
+      <div class="bank-card-head">
+        <label class="bank-pick"><input type="checkbox" data-pick="${esc(q.id)}"> <span>${esc(tr('bank.pick'))}</span></label>
+        <div class="chips">${chips}</div>
+      </div>
+      <p class="bank-q" dir="ltr">${esc(q.q.en)}</p>
+      <p class="bank-q ar" dir="rtl">${esc(q.q.ar)}</p>
+      <ol class="bank-opts" start="1">
+        ${q.options.map((o, i) => `<li class="${i === q.answer ? 'correct' : ''}"><span dir="ltr">${esc(o.en)}</span><span class="sep">·</span><span dir="rtl">${esc(o.ar)}</span></li>`).join('')}
+      </ol>
+      <div class="bank-actions">
+        <button class="btn ghost small" type="button" data-edit="${esc(q.id)}">${esc(tr('bank.edit'))}</button>
+        <button class="btn ghost small danger" type="button" data-del="${esc(q.id)}">${esc(tr('bank.delete'))}</button>
+      </div>
+    </article>`;
+}
+
+async function viewBank() {
+  if (!state.user) { location.hash = '#/auth?next=' + encodeURIComponent('#/bank'); return; }
+  setActiveNav('bank');
+  loading();
+  let data;
+  let mine;
+  try {
+    [data, mine] = await Promise.all([api('/api/bank'), api('/api/courses?mine=1')]);
+  } catch (e) {
+    $app.innerHTML = `<div class="wrap section"><p class="alert">${esc(tr(e.code === 'forbidden' ? 'bank.forbidden' : 'error.load'))}</p></div>`;
+    return;
+  }
+  const courses = (mine.courses || []).filter((c) => c.isOwner);
+  let usage = data.usage || {};
+  let editing = null;
+  const selected = new Set();
+  const filter = { q: '', topic: '', difficulty: '' };
+
+  $app.innerHTML = `
+    <div class="wrap section">
+      <div class="section-head">
+        <div>
+          <h2>${esc(tr('bank.title'))}</h2>
+          <p style="color:var(--muted);margin:0">${esc(tr('bank.subtitle'))}</p>
+        </div>
+        <button class="btn primary" type="button" id="bank-new">${esc(tr('bank.new'))}</button>
+      </div>
+      <div class="stat-cards">
+        <div class="stat-card"><b>${data.stats.total}</b><span>${esc(tr('bank.stat.total'))}</span></div>
+        <div class="stat-card"><b>${data.stats.topics.length}</b><span>${esc(tr('bank.stat.topics'))}</span></div>
+        <div class="stat-card"><b>${data.stats.used}</b><span>${esc(tr('bank.stat.used'))}</span></div>
+      </div>
+      <form id="bank-form" class="panel" hidden>
+        <h3 id="bank-form-title">${esc(tr('bank.new'))}</h3>
+        <div class="form-grid">
+          <div class="field"><label>${esc(tr('bank.field.topic'))}</label><input name="topic" list="bank-topics" maxlength="40" required></div>
+          <div class="field"><label>${esc(tr('bank.field.difficulty'))}</label>
+            <select name="difficulty">
+              <option value="easy">${esc(tr('bank.diff.easy'))}</option>
+              <option value="medium" selected>${esc(tr('bank.diff.medium'))}</option>
+              <option value="hard">${esc(tr('bank.diff.hard'))}</option>
+            </select>
+          </div>
+          <div class="field full"><label>${esc(tr('bank.field.qEn'))}</label><textarea name="qEn" dir="ltr" maxlength="400" required></textarea></div>
+          <div class="field full"><label>${esc(tr('bank.field.qAr'))}</label><textarea name="qAr" dir="rtl" maxlength="400" required></textarea></div>
+          ${[0, 1, 2, 3].map((i) => `
+          <div class="field"><label>${esc(tr('bank.field.optionEn', { n: i + 1 }))}</label><input name="oEn${i}" dir="ltr" maxlength="200" required></div>
+          <div class="field"><label>${esc(tr('bank.field.optionAr', { n: i + 1 }))}</label><input name="oAr${i}" dir="rtl" maxlength="200" required></div>`).join('')}
+          <div class="field"><label>${esc(tr('bank.field.answer'))}</label>
+            <select name="answer">${[0, 1, 2, 3].map((i) => `<option value="${i}">${i + 1}</option>`).join('')}</select>
+          </div>
+          <div class="field"><label>${esc(tr('bank.field.explanationEn'))}</label><input name="exEn" dir="ltr" maxlength="400"></div>
+          <div class="field full"><label>${esc(tr('bank.field.explanationAr'))}</label><input name="exAr" dir="rtl" maxlength="400"></div>
+          <div class="field full">
+            <p class="form-error" id="bank-err" hidden></p>
+            <button class="btn primary" type="submit">${esc(tr('bank.save'))}</button>
+            <button class="btn ghost" type="button" id="bank-cancel">${esc(tr('bank.cancel'))}</button>
+          </div>
+        </div>
+      </form>
+      <datalist id="bank-topics">${data.stats.topics.map((tp) => `<option value="${esc(tp)}"></option>`).join('')}</datalist>
+      <div class="panel">
+        <div class="bank-tools">
+          <input class="search-box" id="bank-search" placeholder="${esc(tr('bank.search'))}" aria-label="${esc(tr('bank.search'))}">
+          <select id="bank-topic" aria-label="${esc(tr('bank.field.topic'))}"><option value="">${esc(tr('bank.allTopics'))}</option>${data.stats.topics.map((tp) => `<option value="${esc(tp)}">${esc(tp)}</option>`).join('')}</select>
+          <select id="bank-diff" aria-label="${esc(tr('bank.field.difficulty'))}"><option value="">${esc(tr('bank.allLevels'))}</option>${['easy', 'medium', 'hard'].map((d) => `<option value="${d}">${esc(tr('bank.diff.' + d))}</option>`).join('')}</select>
+        </div>
+        <div id="bank-list" class="bank-list"></div>
+      </div>
+      <div class="panel bank-tray">
+        <h3>${esc(tr('bank.tray.title'))}</h3>
+        <div class="bank-tray-row">
+          <span class="badge gold" id="bank-selected">${esc(tr('bank.tray.selected', { n: 0 }))}</span>
+          <select id="bank-course" aria-label="${esc(tr('bank.tray.course'))}">${courses.map((c) => `<option value="${esc(c.id)}" data-slug="${esc(c.slug)}">${esc(pick(c.title))}</option>`).join('')}</select>
+          <label class="inline-field">${esc(tr('bank.tray.pass'))} <input id="bank-pass" type="number" min="1" max="100" value="70"></label>
+          <button class="btn primary" type="button" id="bank-save-quiz" ${courses.length ? '' : 'disabled'}>${esc(tr('bank.tray.save'))}</button>
+        </div>
+        <p class="demo-note">${esc(tr('bank.tray.hint'))}</p>
+        <p id="bank-tray-msg" class="bank-tray-msg" hidden></p>
+      </div>
+    </div>`;
+
+  const $form = document.getElementById('bank-form');
+  const $err = document.getElementById('bank-err');
+  const $list = document.getElementById('bank-list');
+  const $selected = document.getElementById('bank-selected');
+
+  const visible = () => {
+    const needle = bankNorm(filter.q);
+    return (data.questions || []).filter((q) => {
+      if (filter.topic && q.topic !== filter.topic) return false;
+      if (filter.difficulty && q.difficulty !== filter.difficulty) return false;
+      if (!needle) return true;
+      const hay = bankNorm([q.q.en, q.q.ar, q.topic, ...q.options.flatMap((o) => [o.en, o.ar])].join(' '));
+      return hay.includes(needle);
+    });
+  };
+
+  const refreshCount = () => {
+    $selected.textContent = tr('bank.tray.selected', { n: selected.size });
+  };
+
+  const renderList = () => {
+    const items = visible();
+    $list.innerHTML = items.length
+      ? items.map((q) => bankCardHtml(q, usage[q.id])).join('')
+      : `<p class="empty-state">${esc(tr('bank.empty'))}</p>`;
+    $list.querySelectorAll('[data-pick]').forEach((box) => {
+      box.checked = selected.has(box.dataset.pick);
+      box.onchange = () => {
+        if (box.checked) selected.add(box.dataset.pick);
+        else selected.delete(box.dataset.pick);
+        refreshCount();
+      };
+    });
+    $list.querySelectorAll('[data-edit]').forEach((btn) => { btn.onclick = () => openForm(btn.dataset.edit); });
+    $list.querySelectorAll('[data-del]').forEach((btn) => { btn.onclick = () => removeQuestion(btn); });
+    refreshCount();
+  };
+
+  const openForm = (id) => {
+    const q = id ? (data.questions || []).find((x) => x.id === id) : null;
+    editing = q || null;
+    $form.hidden = false;
+    $form.querySelector('[name=topic]').value = q ? q.topic : '';
+    $form.querySelector('[name=difficulty]').value = q ? q.difficulty : 'medium';
+    $form.querySelector('[name=qEn]').value = q ? q.q.en : '';
+    $form.querySelector('[name=qAr]').value = q ? q.q.ar : '';
+    for (let i = 0; i < 4; i += 1) {
+      $form.querySelector(`[name=oEn${i}]`).value = q ? q.options[i].en : '';
+      $form.querySelector(`[name=oAr${i}]`).value = q ? q.options[i].ar : '';
+    }
+    $form.querySelector('[name=answer]').value = String(q ? q.answer : 0);
+    $form.querySelector('[name=exEn]').value = q ? (q.explanation?.en || '') : '';
+    $form.querySelector('[name=exAr]').value = q ? (q.explanation?.ar || '') : '';
+    document.getElementById('bank-form-title').textContent = tr(q ? 'bank.editTitle' : 'bank.new');
+    $err.hidden = true;
+    $form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const removeQuestion = async (btn) => {
+    const id = btn.dataset.del;
+    if (btn.dataset.armed !== '1') {
+      btn.dataset.armed = '1';
+      btn.textContent = tr('bank.confirmDelete');
+      setTimeout(() => {
+        if (btn.isConnected) { btn.dataset.armed = '0'; btn.textContent = tr('bank.delete'); }
+      }, 4000);
+      return;
+    }
+    try {
+      await api('/api/bank', { method: 'POST', body: { action: 'delete', id } });
+      toast(tr('bank.deleted'));
+      selected.delete(id);
+      await viewBank();
+    } catch (e) {
+      toast(e.code === 'in_use' ? tr('bank.inUse') : tr('error.generic'));
+    }
+  };
+
+  document.getElementById('bank-new').onclick = () => openForm(null);
+  document.getElementById('bank-cancel').onclick = () => {
+    editing = null;
+    $form.reset();
+    $form.hidden = true;
+  };
+
+  document.getElementById('bank-search').oninput = (e) => { filter.q = e.target.value; renderList(); };
+  document.getElementById('bank-topic').onchange = (e) => { filter.topic = e.target.value; renderList(); };
+  document.getElementById('bank-diff').onchange = (e) => { filter.difficulty = e.target.value; renderList(); };
+
+  $form.onsubmit = async (e) => {
+    e.preventDefault();
+    const fd = new FormData($form);
+    const payload = {
+      action: editing ? 'update' : 'create',
+      id: editing ? editing.id : undefined,
+      topic: fd.get('topic'),
+      difficulty: fd.get('difficulty'),
+      q: { en: fd.get('qEn'), ar: fd.get('qAr') },
+      options: [0, 1, 2, 3].map((i) => ({ en: fd.get(`oEn${i}`), ar: fd.get(`oAr${i}`) })),
+      answer: Number(fd.get('answer')),
+      explanation: { en: fd.get('exEn'), ar: fd.get('exAr') },
+    };
+    const wasEdit = Boolean(editing);
+    try {
+      await api('/api/bank', { method: 'POST', body: payload });
+      toast(tr(wasEdit ? 'bank.updated' : 'bank.created'));
+      editing = null;
+      await viewBank();
+    } catch (err) {
+      const field = Array.isArray(err.data?.fields) && err.data.fields.length ? err.data.fields[0] : null;
+      $err.hidden = false;
+      $err.textContent = tr(field ? 'bank.err.' + field : 'bank.err.generic');
+    }
+  };
+
+  const saveQuiz = async () => {
+    const msg = document.getElementById('bank-tray-msg');
+    const courseSel = document.getElementById('bank-course');
+    const opt = courseSel.selectedOptions[0];
+    if (!opt) return;
+    if (!selected.size) {
+      msg.hidden = false;
+      msg.className = 'bank-tray-msg err';
+      msg.textContent = tr('bank.tray.none');
+      return;
+    }
+    const btn = document.getElementById('bank-save-quiz');
+    btn.disabled = true;
+    try {
+      const res = await api('/api/bank', {
+        method: 'POST',
+        body: {
+          action: 'compose',
+          courseId: courseSel.value,
+          ids: [...selected],
+          passScore: Number(document.getElementById('bank-pass').value) || 70,
+        },
+      });
+      msg.hidden = false;
+      msg.className = 'bank-tray-msg ok';
+      msg.innerHTML = `${esc(tr('bank.tray.done', { n: res.quiz.questionCount }))} <a href="#/quiz/${esc(opt.dataset.slug)}">${esc(tr('bank.tray.open'))} ↗</a>`;
+      usage = (await api('/api/bank')).usage || usage;
+    } catch {
+      toast(tr('error.generic'));
+    }
+    btn.disabled = false;
+  };
+  document.getElementById('bank-save-quiz').onclick = saveQuiz;
+
+  renderList();
+}
+
 function viewAuth() {
   loading();
   const next = new URLSearchParams(location.hash.split('?')[1] || '').get('next') || '#/';
@@ -717,6 +987,7 @@ function route() {
   if (parts[0] === 'certificate' && parts[1]) return viewCertificate(decodeURIComponent(parts[1]));
   if (parts[0] === 'my') return viewMy();
   if (parts[0] === 'dashboard') return viewDashboard();
+  if (parts[0] === 'bank') return viewBank();
   if (parts[0] === 'auth') return viewAuth();
   viewHome();
 }

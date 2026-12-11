@@ -293,3 +293,34 @@ tr:last-child td { border-bottom: 0; }
   .hero { padding-block: 40px 24px; }
   .certificate { padding: 34px 26px; }
 }
+
+/* Question bank */
+.bank-tools { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+.bank-tools .search-box { flex: 1 1 240px; }
+.bank-tools select, .bank-tray-row select, .bank-tray-row input[type='number'] {
+  border: 1px solid var(--line); background: var(--bg-soft); border-radius: 12px; padding: 10px 14px;
+}
+.bank-list { display: grid; gap: 14px; }
+.bank-card { border: 1px solid var(--line); background: var(--bg-soft); border-radius: var(--radius); padding: 18px; }
+.bank-card-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 10px; }
+.bank-pick { display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--muted); font-weight: 700; }
+.bank-pick input { inline-size: 18px; block-size: 18px; accent-color: var(--accent); }
+.bank-q { margin: 0 0 6px; font-weight: 700; }
+.bank-q.ar { color: var(--muted); font-weight: 600; }
+.bank-opts { margin: 10px 0 12px; padding-inline-start: 20px; display: grid; gap: 4px; color: var(--muted); font-size: 0.9rem; }
+.bank-opts li.correct { color: var(--ok); font-weight: 700; }
+.bank-opts .sep { margin-inline: 6px; opacity: 0.6; }
+.bank-actions { display: flex; gap: 8px; }
+.btn.danger { color: var(--danger); border-color: rgba(255, 143, 155, 0.4); }
+.btn.danger:hover { background: rgba(255, 143, 155, 0.1); }
+.chip.diff-easy { color: var(--ok); border-color: rgba(111, 227, 176, 0.4); }
+.chip.diff-medium { color: var(--gold); border-color: rgba(242, 192, 99, 0.4); }
+.chip.diff-hard { color: var(--danger); border-color: rgba(255, 143, 155, 0.4); }
+.chip.used { color: var(--accent-2); border-color: rgba(94, 212, 198, 0.4); }
+.bank-tray-row { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+.bank-tray-row input[type='number'] { inline-size: 92px; }
+.inline-field { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 0.85rem; font-weight: 600; }
+.bank-tray-msg { margin: 14px 0 0; font-weight: 700; }
+.bank-tray-msg.ok { color: var(--ok); }
+.bank-tray-msg.err { color: var(--danger); }
+.bank-tray-msg a { color: var(--accent-2); }

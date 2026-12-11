@@ -4,13 +4,16 @@
 // write-through persistence to Vercel Blob for cross-instance durability.
 import {
   getDb, saveDb, emailHash, hashPassword, verifyPassword, newToken,
-  publicUser, json, readBody,
+  publicUser, json, readBody, buildBankFromCourses,
 } from './_db.js';
 import { CATEGORIES } from './_seed.js';
 import {
   filterCourses, scoreQuiz, bestScore, certificateEligible,
   progressPct, revenueStats, certificateSerial,
 } from '../shared/logic.mjs';
+import {
+  validateQuestion, searchBank, bankUsage, bankStats, composeQuiz,
+} from '../shared/bank.mjs';
 
 const SESSION_DAYS = 30;
 
@@ -41,6 +44,20 @@ function sessionUser(d, req) {
   const s = d.sessions[token];
   if (s.expiresAt && new Date(s.expiresAt).getTime() < Date.now()) return null;
   return d.users[s.userId] || null;
+}
+
+// A workspace seeded before the question bank existed has no d.bank: build it
+// from the seeded course quizzes once, in place, so no migration step is needed.
+function ensureBank(d) {
+  if (!Array.isArray(d.bank)) d.bank = buildBankFromCourses(d.courses || []);
+  d.counters ||= {};
+  const maxId = d.bank.reduce((m, b) => Math.max(m, Number(String(b.id).replace(/^bq-/, '')) || 0), 0);
+  if (!(d.counters.question >= maxId)) d.counters.question = maxId;
+  return d.bank;
+}
+
+function canManageBank(user) {
+  return Boolean(user) && (user.role === 'instructor' || user.role === 'admin');
 }
 
 function courseView(d, course, viewer) {
@@ -253,24 +270,32 @@ async function handleQuiz(req, res, d) {
   const body = await readBody(req);
   const course = d.courses.find((c) => c.id === body.courseId || c.slug === body.courseId);
   const enrollment = course && d.enrollments.find((e) => e.userId === viewer.id && e.courseId === course.id);
-  if (!course || !enrollment) return json(res, 404, { error: 'not_enrolled' });
+  const owner = course && (viewer.role === 'admin' || course.instructorId === viewer.id);
+  // The course owner can try the quiz they built; that attempt is scored but
+  // not recorded, so a preview never pollutes learner progress or certificates.
+  if (!course || (!enrollment && !owner)) return json(res, 404, { error: 'not_enrolled' });
   if (!course.quiz || !course.quiz.questions?.length) return json(res, 404, { error: 'no_quiz' });
   const answers = Array.isArray(body.answers) ? body.answers.map((a) => (Number.isInteger(a) ? a : null)) : [];
   if (answers.length !== course.quiz.questions.length || answers.some((a) => a === null || a < 0 || a > 3)) return json(res, 400, { error: 'unanswered' });
   const result = scoreQuiz(course.quiz.questions, answers);
-  enrollment.quizAttempts ||= [];
-  enrollment.quizAttempts.push({ score: result.score, total: result.total, at: new Date().toISOString() });
-  await persist();
+  if (enrollment) {
+    enrollment.quizAttempts ||= [];
+    enrollment.quizAttempts.push({ score: result.score, total: result.total, at: new Date().toISOString() });
+    await persist();
+  }
   const passScore = course.quiz.passScore ?? 70;
   return json(res, 200, {
     score: result.score, total: result.total, correctCount: result.correctCount,
     detail: result.detail.map((x) => ({ questionId: x.questionId, correct: x.correct, chosen: x.chosen })),
     passed: result.score >= passScore, passScore,
-    eligibility: certificateEligible({
-      completedCount: (enrollment.completedLessons || []).length,
-      totalLessons: course.lessons.length,
-      attempts: enrollment.quizAttempts, passScore,
-    }),
+    preview: !enrollment,
+    eligibility: enrollment
+      ? certificateEligible({
+          completedCount: (enrollment.completedLessons || []).length,
+          totalLessons: course.lessons.length,
+          attempts: enrollment.quizAttempts, passScore,
+        })
+      : null,
   });
 }
 
@@ -362,6 +387,79 @@ async function handleDashboard(req, res, d) {
   });
 }
 
+async function handleBank(req, res, d, url) {
+  const viewer = sessionUser(d, req);
+  if (!canManageBank(viewer)) return json(res, 403, { error: 'forbidden' });
+  const bank = ensureBank(d);
+  const usage = bankUsage(d.courses);
+
+  if (req.method === 'GET') {
+    const questions = searchBank(bank, {
+      q: url.searchParams.get('q') || '',
+      topic: url.searchParams.get('topic') || '',
+      difficulty: url.searchParams.get('difficulty') || '',
+    });
+    const stats = bankStats(bank);
+    return json(res, 200, { questions, stats: { ...stats, used: Object.keys(usage).length }, usage });
+  }
+  if (req.method !== 'POST') return json(res, 405, { error: 'method_not_allowed' });
+
+  const body = await readBody(req);
+  const action = body.action || 'create';
+
+  if (action === 'create') {
+    const v = validateQuestion(body);
+    if (!v.ok) return json(res, 400, { error: 'invalid_question', fields: v.errors });
+    const now = new Date().toISOString();
+    const item = { id: `bq-${++d.counters.question}`, ownerId: viewer.id, ...v.question, createdAt: now, updatedAt: now };
+    bank.push(item);
+    await persist();
+    return json(res, 200, { question: item });
+  }
+
+  if (action === 'update') {
+    const item = bank.find((b) => b.id === body.id);
+    if (!item) return json(res, 404, { error: 'not_found' });
+    if (item.ownerId !== viewer.id && viewer.role !== 'admin') return json(res, 403, { error: 'forbidden' });
+    const v = validateQuestion(body);
+    if (!v.ok) return json(res, 400, { error: 'invalid_question', fields: v.errors });
+    Object.assign(item, v.question, { updatedAt: new Date().toISOString() });
+    await persist();
+    return json(res, 200, { question: item });
+  }
+
+  if (action === 'delete') {
+    const index = bank.findIndex((b) => b.id === body.id);
+    if (index === -1) return json(res, 404, { error: 'not_found' });
+    const item = bank[index];
+    if (item.ownerId !== viewer.id && viewer.role !== 'admin') return json(res, 403, { error: 'forbidden' });
+    // Quizzes hold a snapshot, so deleting never changes a live quiz. Still
+    // refuse while it is in use: the instructor should replace it deliberately.
+    if ((usage[item.id] || []).length) return json(res, 409, { error: 'in_use', courses: usage[item.id] });
+    bank.splice(index, 1);
+    await persist();
+    return json(res, 200, { deleted: item.id });
+  }
+
+  if (action === 'compose') {
+    const course = d.courses.find((c) => c.id === body.courseId || c.slug === body.courseId);
+    if (!course) return json(res, 404, { error: 'not_found' });
+    if (viewer.role !== 'admin' && course.instructorId !== viewer.id) return json(res, 403, { error: 'forbidden' });
+    const built = composeQuiz({ course, bank, ids: body.ids, passScore: body.passScore });
+    if (!built.ok) return json(res, 400, { error: built.error });
+    course.quiz = built.quiz;
+    await persist();
+    return json(res, 200, {
+      quiz: {
+        id: course.quiz.id, passScore: course.quiz.passScore,
+        questionCount: course.quiz.questions.length, composedAt: course.quiz.composedAt,
+      },
+    });
+  }
+
+  return json(res, 400, { error: 'unknown_action' });
+}
+
 async function handleStats(req, res, d) {
   return json(res, 200, {
     courses: d.courses.filter((c) => c.published).length,
@@ -387,6 +485,7 @@ export default async function handler(req, res) {
       case 'quiz': return await handleQuiz(req, res, d);
       case 'certificate': return await handleCertificate(req, res, d, url);
       case 'dashboard': return await handleDashboard(req, res, d);
+      case 'bank': return await handleBank(req, res, d, url);
       case 'stats': return await handleStats(req, res, d);
       default: return json(res, 404, { error: 'not_found', route });
     }

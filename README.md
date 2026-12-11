@@ -10,6 +10,7 @@ A bilingual (English / العربية) online course platform: public catalog, s
 - **Course pages** — bilingual curriculum, free preview lessons, pricing, instructor info.
 - **Student area** — enrolment, lesson player with progress ring, offline progress queue (service worker + localStorage outbox, syncs on reconnect), final quizzes with per-question feedback.
 - **Certificates** — issued only when 100% of lessons are complete AND the quiz is passed; serial-numbered (`DAR-YYYY-NNNNN`), printable, PDF download, publicly verifiable by serial.
+- **Question bank** — a shared, bilingual bank of multiple-choice questions: search and filter, create, edit, delete (refused while a quiz uses it), then build any course's final quiz by picking bank questions and a pass mark. A composed quiz keeps its own snapshot of each question, so later bank edits never rewrite a quiz learners have already taken.
 - **Instructor dashboard** — students, revenue (total + 30-day window), completions, average quiz score, per-course table, recent learner activity, course creation form.
 - **Roles** — student, instructor, admin.
 - **Bilingual RTL** — every UI string in English and Arabic (parity enforced by tests), full right-to-left layout via logical CSS properties.
@@ -32,13 +33,14 @@ Vanilla JS SPA (no framework) · Vercel serverless functions (Node, ESM) · Verc
 ## Project structure
 
 ```
-api/            serverless functions (auth, courses, enroll, progress, quiz, certificate, dashboard, stats)
+api/            serverless functions (auth, courses, enroll, progress, quiz, certificate, dashboard, stats, bank)
 api/_seed.js    bilingual seed content: 8 courses, lessons, quizzes, learners
 api/_db.js      Blob persistence, scrypt auth, sessions, seeding
 public/         SPA shell, styles, service worker, covers
 public/assets/i18n.mjs   UI strings EN/AR (single source; parity-tested)
 shared/logic.mjs         domain rules (scoring, eligibility, search, revenue) used by API + tests
-tests/unit/     18 node:test checks: logic, i18n parity, seed integrity
+shared/bank.mjs          question bank rules: validation, search, quiz composition, usage, stats
+tests/unit/     26 node:test checks: logic, question bank, i18n parity, seed integrity
 ```
 
 ## Local development
@@ -46,6 +48,8 @@ tests/unit/     18 node:test checks: logic, i18n parity, seed integrity
 ```bash
 npm install
 npx vercel dev        # needs BLOB_READ_WRITE_TOKEN in .env for persistence
+# DARSATY_DB_PATH (optional) points at a different JSON document in the same
+# store, so a preview deployment keeps its own data instead of the demo's.
 npm test              # node --test tests/unit/
 ```
 
@@ -56,7 +60,9 @@ npm test              # node --test tests/unit/
 - **Demo checkout**: the enroll button records the catalog price without processing payment, so revenue figures are illustrative.
 - **Video lessons are placeholders**: lesson content is presented as notes; no video streaming is wired up.
 - **Certificates** are verifiable by serial on the demo site; the PDF is English-only (the print view is fully bilingual) because the bundled PDF font has no Arabic glyphs.
-- **Instructor-created courses** get a generated quiz only when authored through the API; the dashboard form creates lessons without a quiz.
+- **Instructor-created courses** get a generated quiz only when authored through the API; the dashboard form creates lessons without a quiz (build one from the question bank afterwards).
+- **Question bank scope**: single-answer multiple choice with four options only; questions are shared across all instructor accounts (no per-instructor private bank); the bank API returns correct answers to instructor and admin accounts only, and there is no import/export or bulk upload yet.
+- **Quiz preview**: the course owner can sit the final quiz to test it; that attempt is scored but deliberately not recorded, so previews never touch learner progress or certificates.
 - FR/DE are not included; this build is EN/AR only.
 
 ## Credit

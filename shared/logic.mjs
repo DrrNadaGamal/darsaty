@@ -49,11 +49,11 @@ export function certificateEligible({ completedCount, totalLessons, attempts, pa
 
 /** Case/diacritic-insensitive course search over bilingual fields, plus category filter. */
 export function filterCourses(courses, { q = '', cat = '' } = {}) {
-  const needle = normalize(q);
+  const needle = normalizeText(q);
   return (courses || []).filter((c) => {
     if (cat && c.category !== cat) return false;
     if (!needle) return true;
-    const hay = normalize([
+    const hay = normalizeText([
       c.title?.en, c.title?.ar, c.summary?.en, c.summary?.ar,
       c.instructorName || '', c.category || '',
     ].filter(Boolean).join(' '));
@@ -61,7 +61,7 @@ export function filterCourses(courses, { q = '', cat = '' } = {}) {
   });
 }
 
-function normalize(s) {
+export function normalizeText(s) {
   return String(s || '')
     .toLowerCase()
     .replace(/[ً-ْٰ]/g, '') // Arabic diacritics

@@ -1,7 +1,7 @@
 // Darsaty service worker: caches the app shell and covers so the catalog and
 // enrolled lesson notes keep working offline. API reads fall back to cache when
 // possible; writes are queued by the app and replayed on reconnect.
-const VERSION = 'darsaty-v1';
+const VERSION = 'darsaty-v2';
 const SHELL = [
   '/',
   '/index.html',

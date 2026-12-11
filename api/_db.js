@@ -5,7 +5,9 @@ import { createHash, randomBytes, scryptSync, timingSafeEqual } from 'node:crypt
 import { seedCourses, seedLearners } from './_seed.js';
 import { certificateSerial } from '../shared/logic.mjs';
 
-const DB_PATH = 'darsaty/db.json';
+// DARSATY_DB_PATH lets a preview deployment keep its own workspace in the same
+// store, so testing a preview never writes into the public demo's document.
+const DB_PATH = process.env.DARSATY_DB_PATH || 'darsaty/db.json';
 const TOKEN = process.env.BLOB_READ_WRITE_TOKEN;
 
 export function emailHash(email) {
@@ -68,6 +70,31 @@ export async function saveDb(db) {
   });
 }
 
+/** Turn the seeded course quizzes into the initial shared question bank.
+ *  Each quiz question keeps a bankId so the bank can show where it is used. */
+export function buildBankFromCourses(courses) {
+  const bank = [];
+  for (const course of courses || []) {
+    for (const q of course.quiz?.questions || []) {
+      const id = `bq-${bank.length + 1}`;
+      bank.push({
+        id,
+        ownerId: course.instructorId || 'user-instructor',
+        topic: course.category,
+        difficulty: 'medium',
+        q: { en: q.q.en, ar: q.q.ar },
+        options: q.options.map((o) => ({ en: o.en, ar: o.ar })),
+        answer: q.answer,
+        explanation: { en: '', ar: '' },
+        createdAt: course.createdAt,
+        updatedAt: course.createdAt,
+      });
+      q.bankId = id;
+    }
+  }
+  return bank;
+}
+
 export function seedDb() {
   const now = Date.now();
   const courses = seedCourses('user-instructor').map((c, i) => ({
@@ -117,6 +144,7 @@ export function seedDb() {
     courseId: slugToId[c.courseSlug],
     at: c.at,
   }));
+  const bank = buildBankFromCourses(courses);
   return {
     seededAt: new Date(now).toISOString(),
     users,
@@ -124,7 +152,8 @@ export function seedDb() {
     courses,
     enrollments,
     certificates,
-    counters: { user: 100, course: courses.length, enrollment: 100, certificate: certificates.length },
+    bank,
+    counters: { user: 100, course: courses.length, enrollment: 100, certificate: certificates.length, question: bank.length },
   };
 }
 
