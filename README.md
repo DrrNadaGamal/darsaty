@@ -61,4 +61,4 @@ npm test              # node --test tests/unit/
 
 ## Credit
 
-Product direction and scope: Nada Gamal. Implementation: AI-assisted (Instinct). Presented as a demonstration build, not a production client deployment.
+Product direction and scope: Nada Gamal. Presented as a demonstration build, not a production client deployment.
